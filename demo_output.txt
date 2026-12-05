@@ -1,0 +1,79 @@
+./build/demo
+== 1. Split & coalesce ==
+ after 4 allocs:
+  #00 @+0      USED    128 bytes
+  #01 @+128    USED    224 bytes
+  #02 @+352    USED    320 bytes
+  #03 @+672    USED    128 bytes
+  #04 @+800    FREE   3280 bytes
+ free(b), free(d) -> holes:
+  #00 @+0      USED    128 bytes
+  #01 @+128    FREE    224 bytes
+  #02 @+352    USED    320 bytes
+  #03 @+672    FREE   3408 bytes
+ free(c) -> b+c+d merge into one block:
+  #00 @+0      USED    128 bytes
+  #01 @+128    FREE   3952 bytes
+ free(a) -> whole arena is one block again:
+  #00 @+0      FREE   4080 bytes
+ heap_check = 0
+
+== 2. First-fit vs best-fit, 20k random ops, 128 KiB arena ==
+  first-fit (fails=20)   used= 78848 free= 52208 largest_free= 18272 blocks(u/f)=120/46 frag=65.0%
+                         heap_check=0
+  best-fit (fails=3)     used= 97104 free= 33952 largest_free= 14592 blocks(u/f)=131/29 frag=57.0%
+                         heap_check=0
+
+== 3a. Priority inversion, inheritance OFF ==
+[t=   0] LOW    | LOW holds mutex, working 6 ticks
+[t=   2] HIGH   | HIGH wants the mutex
+[t=   3] MED    | MED starts a 10-tick CPU burst
+[t=  13] MED    | MED done
+[t=  16] HIGH   | HIGH acquired mutex
+[t=  17] HIGH   | HIGH done
+[t=  17] LOW    | LOW released mutex
+
+  task      prio  cpu_ticks  dispatches  end_state
+  LOW          1          6           4  done
+  MED          2         10           2  done
+  HIGH         3          1           3  done
+  total ticks=17 idle=0 context switches=9
+  >> HIGH (prio 3) waited until t=16 for a lock held by a prio-1 task
+
+== 3b. Priority inversion, inheritance ON ==
+[t=   0] LOW    | LOW holds mutex, working 6 ticks
+[t=   2] HIGH   | HIGH wants the mutex
+[t=   2] HIGH   | blocked on mutex; boosting LOW 1 -> 3
+[t=   6] HIGH   | HIGH acquired mutex
+[t=   7] HIGH   | HIGH done
+[t=   7] MED    | MED starts a 10-tick CPU burst
+[t=  17] MED    | MED done
+[t=  17] LOW    | LOW released mutex
+
+  task      prio  cpu_ticks  dispatches  end_state
+  LOW          1          6           3  done
+  MED          2         10           2  done
+  HIGH         3          1           3  done
+  total ticks=17 idle=0 context switches=8
+  >> HIGH (prio 3) waited until t=6 for a lock held by a prio-1 task
+
+== 4. Producer/consumer (4-slot ring, semaphores, sleep) ==
+[t=   0] PROD   | produced 10
+[t=   0] CONS   | consumed 10
+[t=   1] PROD   | produced 20
+[t=   2] PROD   | produced 30
+[t=   3] CONS   | consumed 20
+[t=   3] PROD   | produced 40
+[t=   4] PROD   | produced 50
+[t=   5] PROD   | produced 60
+[t=   6] CONS   | consumed 30
+[t=   9] CONS   | consumed 40
+[t=  12] CONS   | consumed 50
+[t=  15] CONS   | consumed 60
+
+  task      prio  cpu_ticks  dispatches  end_state
+  PROD         2          6           4  done
+  CONS         3          0           8  done
+  total ticks=18 idle=12 context switches=12
+
+kernel heap after all tasks exit: used=0 (0 means no leaks), check=0
